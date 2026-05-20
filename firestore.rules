@@ -1,0 +1,232 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // ===============================================================
+    // Global Security Helpers (Eight Pillars)
+    // ===============================================================
+    function isSignedIn() { return request.auth != null; }
+    function isVerified() { return isSignedIn() && request.auth.token.email_verified == true; }
+    function isValidId(id) { return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isOwner(userId) { return isSignedIn() && request.auth.uid == userId; }
+    function isResourceOwner() { return isSignedIn() && existing().ownerId == request.auth.uid; }
+    
+    // Pillar 2 & 5: Strict Validation Helpers
+    function isValidLivestock(data) {
+      return data.keys().hasAll(['ownerId', 'species', 'status', 'createdAt']) &&
+             data.ownerId == request.auth.uid &&
+             data.species is string && data.species.size() <= 50 &&
+             data.status in ['active', 'incomplete', 'sold', 'deceased'] &&
+             data.createdAt == request.time;
+    }
+
+    function isValidPost(data) {
+      return data.keys().hasAll(['authorId', 'title', 'content', 'createdAt']) &&
+             data.authorId == request.auth.uid &&
+             data.title is string && data.title.size() <= 150 &&
+             data.content is string && data.content.size() <= 10000 &&
+             data.createdAt == request.time;
+    }
+
+    function isValidLeaderboard(data) {
+      return data.keys().hasAll(['userId', 'userName', 'score', 'level', 'characterId', 'updatedAt']) &&
+             data.userId == request.auth.uid &&
+             data.score is number && data.score >= 0 &&
+             data.level is number && data.level >= 1 &&
+             data.characterId is string;
+    }
+
+    // ===============================================================
+    // Collection Match Blocks
+    // ===============================================================
+
+    // Global Safety Net (Pillar 0)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Users
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow write: if isOwner(userId) && (
+        !existing().keys().hasAny(['role', 'isAdmin']) || 
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'farmId', 'updatedAt'])
+      );
+    }
+
+    // Leaderboard
+    match /leaderboard/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn(); // Queries must order by score desc and limit 10
+      allow write: if isOwner(userId) && isValidId(userId) && isValidLeaderboard(incoming());
+    }
+
+    // Individual Livestock
+    match /individual_livestock/{animalId} {
+      allow get: if isSignedIn() && isValidId(animalId) && isResourceOwner();
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      
+      allow create: if isSignedIn() && isValidId(animalId) && isValidLivestock(incoming());
+      
+      allow update: if isResourceOwner() && isValidId(animalId) && (
+        // Action: Complete Registry (Pillar 4 & 9)
+        (existing().status == 'incomplete' && incoming().status == 'active' && 
+         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'tagId', 'dob', 'gender', 'breed', 'color', 'status', 'updatedAt', 'notes', 'initialWeight', 'motherId', 'fatherId', 'source'])) ||
+        
+        // Action: Health State Update
+        (incoming().status == existing().status && 
+         incoming().diff(existing()).affectedKeys().hasOnly(['healthStatus', 'updatedAt', 'notes']))
+      ) && (
+        // Immutable Identity (Pillar 9)
+        incoming().ownerId == existing().ownerId &&
+        incoming().species == existing().species
+      );
+      
+      allow delete: if isResourceOwner() && isValidId(animalId);
+    }
+
+    // Community Posts (Pillar 8)
+    match /community_posts/{postId} {
+      allow read: if isSignedIn() && isValidId(postId);
+      allow list: if isSignedIn(); // Queries must filter by status or tags
+      
+      allow create: if isVerified() && isValidId(postId) && isValidPost(incoming());
+      
+      allow update: if isSignedIn() && isValidId(postId) && (
+        // Action: Edit content (Author only)
+        (existing().authorId == request.auth.uid && 
+         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'updatedAt', 'category', 'tags'])) ||
+        
+        // Action: Like (Public)
+        (incoming().diff(existing()).affectedKeys().hasOnly(['likes']) && 
+         incoming().likes == existing().likes + 1)
+      );
+      
+      allow delete: if isSignedIn() && isValidId(postId) && existing().authorId == request.auth.uid;
+    }
+
+    // Subcollections (Pillar 1)
+    match /community_posts/{postId}/responses/{resId} {
+      allow read: if isSignedIn() && isValidId(postId) && isValidId(resId);
+      allow create: if isVerified() && isValidId(postId) && isValidId(resId) && 
+                      incoming().authorId == request.auth.uid && 
+                      get(/databases/$(database)/documents/community_posts/$(postId)).data.authorId != null;
+      allow delete: if isSignedIn() && existing().authorId == request.auth.uid;
+    }
+
+    // Supporting Collections
+    match /settings/{userId} {
+      allow read, write: if isOwner(userId);
+    }
+    match /broadcasts/{id} {
+      allow read: if isSignedIn();
+    }
+    match /baraza_news/{id} {
+      allow read: if isSignedIn();
+    }
+    match /market_prices/{id} {
+      allow read: if isSignedIn();
+    }
+    match /feedback/{id} {
+      allow create: if isVerified();
+      allow get: if isSignedIn() && (existing().userId == request.auth.uid || resource == null);
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+    }
+    match /farms/{id} {
+      allow get: if isSignedIn() && isValidId(id) && isResourceOwner();
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(id) && incoming().ownerId == request.auth.uid;
+      allow update: if isResourceOwner() && isValidId(id) && incoming().ownerId == request.auth.uid;
+      allow delete: if isResourceOwner() && isValidId(id);
+    }
+    match /livestock/{id} {
+      allow get: if isSignedIn() && isValidId(id) && isResourceOwner();
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(id) && incoming().ownerId == request.auth.uid;
+      allow update: if isResourceOwner() && isValidId(id) && incoming().ownerId == request.auth.uid;
+      allow delete: if isResourceOwner() && isValidId(id);
+    }
+    match /inventory/{id} {
+      allow get: if isSignedIn() && isValidId(id) && isResourceOwner();
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(id) && incoming().ownerId == request.auth.uid;
+      allow update: if isResourceOwner() && isValidId(id) && incoming().ownerId == request.auth.uid;
+      allow delete: if isResourceOwner() && isValidId(id);
+      
+      match /history/{histId} {
+        allow read: if isSignedIn() && isValidId(id) && isValidId(histId) && get(/databases/$(database)/documents/inventory/$(id)).data.ownerId == request.auth.uid;
+        allow write: if isSignedIn() && isValidId(id) && isValidId(histId) && get(/databases/$(database)/documents/inventory/$(id)).data.ownerId == request.auth.uid;
+      }
+    }
+    match /transactions/{id} {
+      allow get: if isSignedIn() && isValidId(id) && isResourceOwner();
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(id) && incoming().ownerId == request.auth.uid;
+      allow update: if isResourceOwner() && isValidId(id) && incoming().ownerId == request.auth.uid;
+      allow delete: if isResourceOwner() && isValidId(id);
+    }
+    match /production/{id} {
+      allow get: if isSignedIn() && isValidId(id) && isResourceOwner();
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(id) && incoming().ownerId == request.auth.uid;
+      allow update: if isResourceOwner() && isValidId(id) && incoming().ownerId == request.auth.uid;
+      allow delete: if isResourceOwner() && isValidId(id);
+    }
+    match /animal_health/{id} {
+      allow get: if isSignedIn() && isValidId(id) && isResourceOwner();
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(id) && incoming().ownerId == request.auth.uid;
+      allow update: if isResourceOwner() && isValidId(id) && incoming().ownerId == request.auth.uid;
+      allow delete: if isResourceOwner() && isValidId(id);
+    }
+    match /animal_vaccinations/{id} {
+      allow get: if isSignedIn() && isValidId(id) && isResourceOwner();
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(id) && incoming().ownerId == request.auth.uid;
+      allow update: if isResourceOwner() && isValidId(id) && incoming().ownerId == request.auth.uid;
+      allow delete: if isResourceOwner() && isValidId(id);
+    }
+    match /animal_breeding/{id} {
+      allow get: if isSignedIn() && isValidId(id) && isResourceOwner();
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(id) && incoming().ownerId == request.auth.uid;
+      allow update: if isResourceOwner() && isValidId(id) && incoming().ownerId == request.auth.uid;
+      allow delete: if isResourceOwner() && isValidId(id);
+    }
+    match /animal_production/{id} {
+      allow get: if isSignedIn() && isValidId(id) && isResourceOwner();
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(id) && incoming().ownerId == request.auth.uid;
+      allow update: if isResourceOwner() && isValidId(id) && incoming().ownerId == request.auth.uid;
+      allow delete: if isResourceOwner() && isValidId(id);
+    }
+    match /animal_weight_logs/{id} {
+      allow get: if isSignedIn() && isValidId(id) && isResourceOwner();
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(id) && incoming().ownerId == request.auth.uid;
+      allow update: if isResourceOwner() && isValidId(id) && incoming().ownerId == request.auth.uid;
+      allow delete: if isResourceOwner() && isValidId(id);
+    }
+    match /activity_logs/{id} {
+      allow get: if isSignedIn() && isValidId(id) && isResourceOwner();
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(id) && incoming().ownerId == request.auth.uid;
+      allow update: if isResourceOwner() && isValidId(id) && incoming().ownerId == request.auth.uid;
+      allow delete: if isResourceOwner() && isValidId(id);
+    }
+    match /alerts/{id} {
+      allow get: if isSignedIn() && isValidId(id) && isResourceOwner();
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(id) && incoming().ownerId == request.auth.uid;
+      allow update: if isResourceOwner() && isValidId(id) && incoming().ownerId == request.auth.uid;
+      allow delete: if isResourceOwner() && isValidId(id);
+    }
+    match /system_notifications/{id} {
+      allow create: if isVerified() && incoming().userId == request.auth.uid;
+      allow get: if isSignedIn() && (existing().userId == request.auth.uid || resource == null);
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+    }
+  }
+}

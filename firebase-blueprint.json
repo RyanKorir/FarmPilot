@@ -1,0 +1,117 @@
+{
+  "entities": {
+    "User": {
+      "title": "User Profile",
+      "description": "Authenticated user profile data",
+      "type": "object",
+      "properties": {
+        "displayName": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "photoURL": { "type": "string" },
+        "farmId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "createdAt"]
+    },
+    "IndividualLivestock": {
+      "title": "Individual Animal",
+      "description": "Specific animal record",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "tagId": { "type": "string" },
+        "species": { "type": "string" },
+        "breed": { "type": "string" },
+        "gender": { "type": "string", "enum": ["Male", "Female"] },
+        "dob": { "type": "string", "format": "date" },
+        "status": { "type": "string", "enum": ["active", "incomplete", "sold", "deceased"] },
+        "ownerId": { "type": "string" },
+        "farmId": { "type": "string" },
+        "groupId": { "type": "string" }
+      },
+      "required": ["name", "species", "ownerId", "status"]
+    },
+    "ProductionLog": {
+      "title": "Yield Log",
+      "description": "Daily production/harvesting record",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string" },
+        "quantity": { "type": "number" },
+        "unit": { "type": "string" },
+        "date": { "type": "string", "format": "date" },
+        "ownerId": { "type": "string" },
+        "farmId": { "type": "string" },
+        "animalId": { "type": "string" }
+      },
+      "required": ["type", "quantity", "ownerId", "farmId", "date"]
+    },
+    "LivestockGroup": {
+      "title": "Livestock Group",
+      "description": "Aggregated animal group record",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string" },
+        "count": { "type": "number" },
+        "ownerId": { "type": "string" },
+        "farmId": { "type": "string" }
+      }
+    },
+    "CommunityPost": {
+      "title": "Community Post",
+      "description": "A post in the forum/baraza",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string" },
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "category": { "type": "string" },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "likes": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorId", "title", "content"]
+    },
+    "LeaderboardEntry": {
+      "title": "Leaderboard Entry",
+      "description": "High score for the Maasai Runner game",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "score": { "type": "number" },
+        "level": { "type": "number" },
+        "characterId": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "score"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "Private user profiles"
+    },
+    "/leaderboard/{userId}": {
+      "schema": "LeaderboardEntry",
+      "description": "Game high scores"
+    },
+    "/individual_livestock/{animalId}": {
+      "schema": "IndividualLivestock",
+      "description": "Individual animal lifecycle tracking"
+    },
+    "/community_posts/{postId}": {
+      "schema": "CommunityPost",
+      "description": "Public community forum posts"
+    },
+    "/production/{id}": {
+      "schema": "ProductionLog",
+      "description": "Daily harvest logs"
+    },
+    "/livestock/{id}": {
+      "schema": "LivestockGroup",
+      "description": "Livestock groups"
+    }
+  }
+}
