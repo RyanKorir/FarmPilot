@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
+import { Analytics } from '@vercel/analytics/react';
 import Layout from './components/Layout';
 import Dashboard from './components/Dashboard';
 import Inventory from './components/Inventory';
@@ -22,6 +23,7 @@ export default function App() {
       <FarmProvider>
         <AppContent activeTab={activeTab} setActiveTab={setActiveTab} />
       </FarmProvider>
+      <Analytics />
     </ErrorBoundary>
   );
 }
